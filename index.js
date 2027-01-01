@@ -6,7 +6,8 @@ const twilio = require("twilio");
 const app = express();
 app.use(bodyParser.urlencoded({ extended: false }));
 
-const API_KEY = "add-your-api-key-here";
+const API_KEY = process.env.CURRENCYFREAKS_API_KEY;
+if (!API_KEY) throw new Error("Set the CURRENCYFREAKS_API_KEY environment variable first");
 
 // Store user sessions in memory
 const sessions = {};
@@ -51,21 +52,16 @@ app.post("/whatsapp", async (req, res) => {
         "Do you want to use latest rates or historical rates?\nReply with:\n1️⃣ Latest\n2️⃣ Historical (then provide date in YYYY-MM-DD)"
       );
     } else if (session.step === 4) {
-      let date = null;
-      if (msg.toLowerCase().startsWith("1")) {
-        // Latest rate
-        session.step = 5;
-      } else if (msg.toLowerCase().startsWith("2")) {
+      if (session.awaitingDate) {
+        // User entered the historical date
+        session.date = msg;
+      } else if (msg.startsWith("1")) {
+        // Latest rate: nothing more to ask
+      } else if (msg.startsWith("2")) {
         // Historical rate
-        session.step = 5;
-        twiml.message("Please enter the date (YYYY-MM-DD):");
         session.awaitingDate = true;
+        twiml.message("Please enter the date (YYYY-MM-DD):");
         return res.send(twiml.toString());
-      } else if (session.awaitingDate) {
-        // User entered historical date
-        date = msg;
-        session.date = date;
-        session.awaitingDate = false;
       } else {
         twiml.message("❌ Invalid option. Reply with 1 for latest or 2 for historical.");
         return res.send(twiml.toString());
@@ -78,11 +74,11 @@ app.post("/whatsapp", async (req, res) => {
 
       const response = await axios.get(apiUrl, {
         params: {
-          apikey: API_KEY,
           base: session.base,
           symbols: session.target,
           ...(session.date && { date: session.date }),
         },
+        headers: { "X-apikey": API_KEY },
       });
 
       const rate = response.data.rates[session.target];
@@ -99,8 +95,9 @@ app.post("/whatsapp", async (req, res) => {
 
     res.send(twiml.toString());
   } catch (error) {
-    console.error(error);
-    twiml.message("⚠️ Unable to fetch exchange rate. Please try again.");
+    console.error(error.message);
+    delete sessions[from]; // start over, so the user is not stuck
+    twiml.message("⚠️ Unable to fetch exchange rate. Send any message to start again.");
     res.send(twiml.toString());
   }
 });
